@@ -66,6 +66,9 @@ type VhostInfo struct {
 	// True if tracing is enabled for this virtual host
 	Tracing bool `json:"tracing"`
 
+	// Metadata for Definitions upload
+	Metadata VhostMetadata `json:"metadata,omitempty"`
+
 	// Total number of messages in queues of this virtual host
 	Messages        int         `json:"messages"`
 	MessagesDetails RateDetails `json:"messages_details"`
@@ -93,6 +96,16 @@ type VhostInfo struct {
 }
 
 type VhostTags []string
+
+// VhostMetadata represents properties for a virtual host
+type VhostMetadata struct {
+	// Virtual host description
+	Description string `json:"description"`
+	// Type of queue to create in virtual host when unspecified
+	DefaultQueueType string `json:"default_queue_type"`
+	// Virtual host tags
+	Tags VhostTags `json:"tags"`
+}
 
 // MarshalJSON can marshal an array of strings or a comma-separated list in a string
 func (d VhostTags) MarshalJSON() ([]byte, error) {

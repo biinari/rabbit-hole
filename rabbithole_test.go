@@ -4241,6 +4241,7 @@ var _ = Describe("RabbitMQ HTTP API client", func() {
 	})
 
 	Context("POST /api/definitions", func() {
+		vhostName := "definitions_test_vhost"
 		queueName, exchangeName := "definitions_test_queue", "definitions_test_exchange"
 		bi := BindingInfo{
 			Source:          exchangeName,
@@ -4249,6 +4250,41 @@ var _ = Describe("RabbitMQ HTTP API client", func() {
 			Destination:     queueName,
 			Arguments:       map[string]interface{}{},
 		}
+
+		It("should create vhosts as specified in the definitions", func() {
+			vi := VhostInfo{
+				Name:             vhostName,
+				Description:      "Description about " + vhostName,
+				DefaultQueueType: "quorum",
+				Tracing:          false,
+				Metadata: VhostMetadata{
+					Description:      "Meta description for " + vhostName,
+					DefaultQueueType: "stream",
+				},
+			}
+
+			defsToUpload := &ExportedDefinitions{
+				Vhosts:    &[]VhostInfo{vi},
+				Policies:  &[]PolicyDefinition{},
+				Queues:    &[]QueueInfo{},
+				Exchanges: &[]ExchangeInfo{},
+				Bindings:  &[]BindingInfo{},
+			}
+			_, err := rmqc.UploadDefinitions(defsToUpload)
+			Expect(err).Should(BeNil())
+
+			defs, err := rmqc.ListDefinitions()
+			Expect(err).Should(BeNil())
+
+			vhostDefs := defs.Vhosts
+			v := FindVhostByName(*vhostDefs, vhostName)
+			Ω(v).ShouldNot(BeNil())
+			Ω(v.Description).Should(Equal(vi.Metadata.Description))
+			Ω(v.DefaultQueueType).Should(Equal(vi.Metadata.DefaultQueueType))
+			Ω(v.Tracing).Should(Equal(vi.Tracing))
+
+			_, _ = rmqc.DeleteVhost(vhostName)
+		})
 
 		It("should create queues and exchanges as specified in the definitions", func() {
 			defsToUpload := &ExportedDefinitions{
