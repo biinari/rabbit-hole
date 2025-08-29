@@ -18,7 +18,7 @@ type ExportedDefinitions struct {
 	TopicPermissions *[]TopicPermissionInfo    `json:"topic_permissions,omitempty"`
 	Parameters       *[]RuntimeParameter       `json:"parameters,omitempty"`
 	GlobalParameters *[]GlobalRuntimeParameter `json:"global_parameters,omitempty"`
-	Policies         *[]PolicyDefinition       `json:"policies"`
+	Policies         *[]Policy                 `json:"policies"`
 	Queues           *[]QueueInfo              `json:"queues"`
 	Exchanges        *[]ExchangeInfo           `json:"exchanges"`
 	Bindings         *[]BindingInfo            `json:"bindings"`
