@@ -15,6 +15,16 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
+func FindPolicyByName(sl []Policy, name string) (p Policy) {
+	for _, i := range sl {
+		if name == i.Name {
+			p = i
+			break
+		}
+	}
+	return p
+}
+
 func FindQueueByName(sl []QueueInfo, name string) (q QueueInfo) {
 	for _, i := range sl {
 		if name == i.Name {
@@ -4242,31 +4252,36 @@ var _ = Describe("RabbitMQ HTTP API client", func() {
 
 	Context("POST /api/definitions", func() {
 		vhostName := "definitions_test_vhost"
+		policyName := "definitions_test_policy"
 		queueName, exchangeName := "definitions_test_queue", "definitions_test_exchange"
-		bi := BindingInfo{
-			Source:          exchangeName,
-			Vhost:           "/",
-			DestinationType: "queue",
-			Destination:     queueName,
-			Arguments:       map[string]interface{}{},
-		}
 
 		It("should create vhosts as specified in the definitions", func() {
 			vi := VhostInfo{
-				Name:             vhostName,
-				Description:      "Description about " + vhostName,
-				DefaultQueueType: "quorum",
-				Tracing:          false,
+				Name:    vhostName,
+				Tracing: false,
 				Metadata: VhostMetadata{
-					Description:      "Meta description for " + vhostName,
-					DefaultQueueType: "stream",
+					Description:      "Description for " + vhostName,
+					DefaultQueueType: "quorum",
 				},
+			}
+			qi := QueueInfo{
+				Name:    queueName,
+				Vhost:   vi.Name,
+				Durable: true,
+				Arguments: map[string]interface{}{
+					"x-max-length": 10,
+				},
+			}
+			qExpect := qi // shallow copy
+			qExpect.Arguments = map[string]interface{}{
+				"x-queue-type": "quorum",
+				"x-max-length": float64(10),
 			}
 
 			defsToUpload := &ExportedDefinitions{
 				Vhosts:    &[]VhostInfo{vi},
-				Policies:  &[]PolicyDefinition{},
-				Queues:    &[]QueueInfo{},
+				Policies:  &[]Policy{},
+				Queues:    &[]QueueInfo{qi},
 				Exchanges: &[]ExchangeInfo{},
 				Bindings:  &[]BindingInfo{},
 			}
@@ -4283,26 +4298,58 @@ var _ = Describe("RabbitMQ HTTP API client", func() {
 			Ω(v.DefaultQueueType).Should(Equal(vi.Metadata.DefaultQueueType))
 			Ω(v.Tracing).Should(Equal(vi.Tracing))
 
+			queueDefs := defs.Queues
+			q := FindQueueByName(*queueDefs, queueName)
+			Ω(q).ShouldNot(BeNil())
+			Ω(q).Should(Equal(qExpect))
+
+			_, _ = rmqc.DeleteQueue(qi.Vhost, queueName)
 			_, _ = rmqc.DeleteVhost(vhostName)
 		})
 
 		It("should create queues and exchanges as specified in the definitions", func() {
+			pi := Policy{
+				Name:    policyName,
+				Vhost:   "/",
+				Pattern: "^test.",
+				Definition: PolicyDefinition{
+					"federation-upstream-set": "all",
+				},
+				Priority: 10,
+				ApplyTo:  "queues",
+			}
+			qi := QueueInfo{
+				Name:    queueName,
+				Vhost:   "/",
+				Durable: true,
+				Arguments: map[string]interface{}{
+					"x-max-length": 10,
+				},
+			}
+			bi := BindingInfo{
+				Source:          exchangeName,
+				Vhost:           "/",
+				DestinationType: "queue",
+				Destination:     queueName,
+				Arguments:       map[string]interface{}{},
+			}
+			qExpect := qi // shallow copy
+			qExpect.Arguments = map[string]interface{}{
+				"x-queue-type": "classic",
+				"x-max-length": float64(10),
+			}
+			xi := ExchangeInfo{
+				Name:      exchangeName,
+				Vhost:     "/",
+				Durable:   true,
+				Type:      "direct",
+				Arguments: map[string]interface{}{},
+			}
 			defsToUpload := &ExportedDefinitions{
-				Policies: &[]PolicyDefinition{},
-				Queues: &[]QueueInfo{{
-					Name:      queueName,
-					Vhost:     "/",
-					Durable:   true,
-					Arguments: map[string]interface{}{},
-				}},
-				Exchanges: &[]ExchangeInfo{{
-					Name:      exchangeName,
-					Vhost:     "/",
-					Durable:   true,
-					Type:      "direct",
-					Arguments: map[string]interface{}{},
-				}},
-				Bindings: &[]BindingInfo{bi},
+				Policies:  &[]Policy{pi},
+				Queues:    &[]QueueInfo{qi},
+				Exchanges: &[]ExchangeInfo{xi},
+				Bindings:  &[]BindingInfo{bi},
 			}
 			_, err := rmqc.UploadDefinitions(defsToUpload)
 			Expect(err).Should(BeNil())
@@ -4310,26 +4357,59 @@ var _ = Describe("RabbitMQ HTTP API client", func() {
 			defs, err := rmqc.ListDefinitions()
 			Expect(err).Should(BeNil())
 
+			policyDefs := defs.Policies
+			p := FindPolicyByName(*policyDefs, policyName)
+			Ω(p).ShouldNot(BeNil())
+			Ω(p).Should(Equal(pi))
+
 			queueDefs := defs.Queues
 			q := FindQueueByName(*queueDefs, queueName)
 			Ω(q).ShouldNot(BeNil())
+			Ω(q).Should(Equal(qExpect))
 
 			exchangeDefs := defs.Exchanges
 			x := FindExchangeByName(*exchangeDefs, exchangeName)
 			Ω(x).ShouldNot(BeNil())
+			Ω(x).Should(Equal(xi))
 
 			bindingDefs := defs.Bindings
 			b := FindBindingBySourceAndDestinationNames(*bindingDefs, exchangeName, queueName)
 			Ω(b).ShouldNot(BeNil())
+			Ω(b).Should(Equal(bi))
 
-			_, _ = rmqc.DeleteExchange("/", exchangeName)
-			_, _ = rmqc.DeleteQueue("/", queueName)
-			_, _ = rmqc.DeleteBinding("/", bi)
+			_, _ = rmqc.DeletePolicy(pi.Vhost, policyName)
+			_, _ = rmqc.DeleteExchange(xi.Vhost, exchangeName)
+			_, _ = rmqc.DeleteQueue(qi.Vhost, queueName)
+			_, _ = rmqc.DeleteBinding(bi.Vhost, bi)
 		})
 	})
 
 	Context("POST /api/definitions/vhost", func() {
-		vhost, queueName, exchangeName := "rabbit/hole", "definitions_test_queue", "definitions_test_exchange"
+		vhost := "rabbit/hole"
+		policyName := "definitions_test_policy"
+		queueName, exchangeName := "definitions_test_queue", "definitions_test_exchange"
+		pi := Policy{
+			Name:    policyName,
+			Pattern: "^test.",
+			Definition: PolicyDefinition{
+				"federation-upstream-set": "all",
+			},
+			Priority: 10,
+			ApplyTo:  "queues",
+		}
+		qi := QueueInfo{
+			Name:    queueName,
+			Durable: true,
+			Arguments: map[string]interface{}{
+				"x-max-length": float64(20),
+			},
+		}
+		xi := ExchangeInfo{
+			Name:      exchangeName,
+			Durable:   true,
+			Type:      "direct",
+			Arguments: map[string]interface{}{},
+		}
 		bi := BindingInfo{
 			Source:          exchangeName,
 			DestinationType: "queue",
@@ -4338,20 +4418,16 @@ var _ = Describe("RabbitMQ HTTP API client", func() {
 		}
 
 		It("should create queues and exchanges as specified in the definitions for vhost "+vhost, func() {
+			qExpect := qi // shallow copy
+			qExpect.Arguments = map[string]interface{}{
+				"x-queue-type": "classic",
+				"x-max-length": float64(20),
+			}
 			defsToUpload := &ExportedDefinitions{
-				Policies: &[]PolicyDefinition{},
-				Queues: &[]QueueInfo{{
-					Name:      queueName,
-					Durable:   true,
-					Arguments: map[string]interface{}{},
-				}},
-				Exchanges: &[]ExchangeInfo{{
-					Name:      exchangeName,
-					Durable:   true,
-					Type:      "direct",
-					Arguments: map[string]interface{}{},
-				}},
-				Bindings: &[]BindingInfo{bi},
+				Policies:  &[]Policy{pi},
+				Queues:    &[]QueueInfo{qi},
+				Exchanges: &[]ExchangeInfo{xi},
+				Bindings:  &[]BindingInfo{bi},
 			}
 			_, err := rmqc.UploadVhostDefinitions(defsToUpload, vhost)
 			Expect(err).Should(BeNil())
@@ -4360,22 +4436,29 @@ var _ = Describe("RabbitMQ HTTP API client", func() {
 			Expect(err).Should(BeNil())
 			Ω(defs).ShouldNot(BeNil())
 
+			policyDefs := defs.Policies
+			p := FindPolicyByName(*policyDefs, policyName)
+			Ω(p).ShouldNot(BeNil())
+			Ω(p).Should(Equal(pi))
+
 			queueDefs := defs.Queues
 			q := FindQueueByName(*queueDefs, queueName)
 			Ω(q).ShouldNot(BeNil())
-			Ω(q.Name).Should(Equal("definitions_test_queue"))
+			Ω(q).Should(Equal(qExpect))
 
 			exchangeDefs := defs.Exchanges
 			x := FindExchangeByName(*exchangeDefs, exchangeName)
 			Ω(x).ShouldNot(BeNil())
-			Ω(x.Name).Should(Equal("definitions_test_exchange"))
+			Ω(x).Should(Equal(xi))
 
 			bindingDefs := defs.Bindings
 			b := FindBindingBySourceAndDestinationNames(*bindingDefs, exchangeName, queueName)
 			Ω(b).ShouldNot(BeNil())
+			Ω(b).Should(Equal(bi))
 
-			_, _ = rmqc.DeleteExchange("/", exchangeName)
-			_, _ = rmqc.DeleteQueue("/", queueName)
+			_, _ = rmqc.DeletePolicy(vhost, policyName)
+			_, _ = rmqc.DeleteExchange(vhost, exchangeName)
+			_, _ = rmqc.DeleteQueue(vhost, queueName)
 			_, _ = rmqc.DeleteBinding("/", bi)
 		})
 	})
